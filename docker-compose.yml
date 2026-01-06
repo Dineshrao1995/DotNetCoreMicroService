@@ -1,0 +1,99 @@
+services:
+  seq:
+    image: datalust/seq:latest
+    environment:
+      - ACCEPT_EULA=Y
+    ports:
+      - "5341:80"
+
+  rabbitmq:
+    image: rabbitmq:3-management
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+
+  identity-sql:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    environment:
+      - ACCEPT_EULA=Y
+      - MSSQL_SA_PASSWORD=Your_password123
+    ports:
+      - "1433:1433"
+    volumes:
+      - identity-sql-data:/var/opt/mssql
+
+  product-sql:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    environment:
+      - ACCEPT_EULA=Y
+      - MSSQL_SA_PASSWORD=Your_password123
+    ports:
+      - "1434:1433"
+    volumes:
+      - product-sql-data:/var/opt/mssql
+
+  identity-api:
+    build:
+      context: .
+      dockerfile: src/Services/Identity/Identity.Api/Dockerfile
+    environment:
+      - ASPNETCORE_URLS=http://+:8080
+      - ConnectionStrings__IdentityDb=Server=identity-sql,1433;Database=IdentityDb;User Id=sa;Password=Your_password123;TrustServerCertificate=True
+      - Jwt__Issuer=enterprise.identity
+      - Jwt__Audience=enterprise.clients
+      - Jwt__SigningKey=REPLACE_WITH_LONG_RANDOM_SECRET_AT_LEAST_32_CHARS
+      - Seq__ServerUrl=http://seq:5341
+      - RabbitMq__ConnectionString=amqp://guest:guest@rabbitmq:5672
+      - IDENTITY_ADMIN_EMAIL=admin@company.local
+      - IDENTITY_ADMIN_PASSWORD=Admin!ChangeMe12345
+    depends_on:
+      - identity-sql
+      - seq
+      - rabbitmq
+    ports:
+      - "5101:8080"
+
+  product-api:
+    build:
+      context: .
+      dockerfile: src/Services/Product/Product.Api/Dockerfile
+    environment:
+      - ASPNETCORE_URLS=http://+:8080
+      - ConnectionStrings__ProductDb=Server=product-sql,1433;Database=ProductDb;User Id=sa;Password=Your_password123;TrustServerCertificate=True
+      - Jwt__Issuer=enterprise.identity
+      - Jwt__Audience=enterprise.clients
+      - Jwt__SigningKey=REPLACE_WITH_LONG_RANDOM_SECRET_AT_LEAST_32_CHARS
+      - Seq__ServerUrl=http://seq:5341
+      - RabbitMq__ConnectionString=amqp://guest:guest@rabbitmq:5672
+    depends_on:
+      - product-sql
+      - seq
+      - rabbitmq
+    ports:
+      - "5102:8080"
+
+  gateway:
+    build:
+      context: .
+      dockerfile: src/Gateway/Yarp.Gateway/Dockerfile
+    environment:
+      - ASPNETCORE_URLS=http://+:8080
+      - Jwt__Issuer=enterprise.identity
+      - Jwt__Audience=enterprise.clients
+      - Jwt__SigningKey=REPLACE_WITH_LONG_RANDOM_SECRET_AT_LEAST_32_CHARS
+      - Seq__ServerUrl=http://seq:5341
+      - RabbitMq__ConnectionString=amqp://guest:guest@rabbitmq:5672
+      - ReverseProxy__Clusters__identity__Destinations__d1__Address=http://identity-api:8080/
+      - ReverseProxy__Clusters__product__Destinations__d1__Address=http://product-api:8080/
+    depends_on:
+      - identity-api
+      - product-api
+      - seq
+      - rabbitmq
+    ports:
+      - "5000:8080"
+
+volumes:
+  identity-sql-data:
+  product-sql-data:
+
